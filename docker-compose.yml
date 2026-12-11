@@ -1,0 +1,9 @@
+services:
+  app:
+    build: .
+    ports:
+      - "127.0.0.1:23250:8080"
+    volumes:
+      - archive:/worklog
+volumes:
+  archive:
