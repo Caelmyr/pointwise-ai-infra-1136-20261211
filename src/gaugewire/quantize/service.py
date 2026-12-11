@@ -2,8 +2,44 @@ from .contracts import MISSING_CODE, STEPS
 from .lattice import check, clip, decode_code, intervals, make_dial, neighbors, raw_code, round_grid
 
 
+def is_compliant(item):
+    """Whether a graded reading may be delivered as a ready code.
+
+    Two independent gates apply, both evaluated on the *unclipped* nearest
+    grid code: the true signed code must stay inside the deliverable range
+    ``-127..127`` (clipping an out-of-range code to an endpoint must never
+    impersonate a measurement), and the readback error must fit the grade
+    allowance (``fine`` 1, ``survey`` 2).
+    """
+    return item.unbounded_code == item.bounded_code and item.error <= item.tolerance
+
+
 def choose(rows, center):
-    return STEPS[0]
+    """Deterministic issuance policy for one inspection ticket.
+
+    Both receiver dials (step 2 and step 4, in receiver order) are scored
+    with the same compliance gate used when encoding.  The desk issues the
+    step that maximizes the number of records delivered as ``ready``.  A tie
+    is resolved by keeping the receiver's first/finer step (``2``), so the
+    choice is a pure function of the scheduled rows and the center and is
+    identical across shard cuts, arrival order and retries.  ``None``
+    (device not recorded) is a missing state, not a measurement, and never
+    influences the choice.
+    """
+    reports = compare_steps(rows, center)
+    chosen = reports[0]
+    for report in reports[1:]:
+        if report['counts']['eligible'] > chosen['counts']['eligible']:
+            chosen = report
+    return chosen['header'][1]
+
+
+def policy_report(rows, center):
+    """Machine-readable explanation of the deterministic desk decision."""
+    reports = compare_steps(rows, center)
+    return {'rule': 'max_compliant_records_then_finer_step',
+            'steps': list(STEPS), 'chosen_step': choose(rows, center),
+            'options': reports}
 
 
 def encode(rows, center, step):
@@ -12,8 +48,15 @@ def encode(rows, center, step):
     for ident, reading, grade in rows:
         if reading is None:
             result.append({'id': ident, 'code': MISSING_CODE, 'state': 'missing'})
+            continue
+        item = check([ident, reading, grade], dial)
+        if is_compliant(item):
+            result.append({'id': ident, 'code': item.bounded_code, 'state': 'ready'})
         else:
-            result.append({'id': ident, 'code': clip(raw_code(reading, dial)), 'state': 'ready'})
+            # Out of the deliverable code range or beyond the grade error
+            # window: no pressure code is issued; the record is handed to
+            # the bench for re-measurement (review carries no code).
+            result.append({'id': ident, 'code': None, 'state': 'review'})
     return result
 
 

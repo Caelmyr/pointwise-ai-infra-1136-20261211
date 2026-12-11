@@ -7,10 +7,13 @@ def middle(rows):
 
 
 def calibrate(shards):
-    summaries = [score for score in leaves(shards).values() if score is not None]
-    if not summaries:
-        raise CalibrationError('calibration is empty')
-    return sum(summaries) // len(summaries)
+    # The center belongs to the whole batch of valid weighted samples, never
+    # to an average of per-shard medians.  `middle` is the weighted lower
+    # median: for an even population it keeps the earlier of the two middle
+    # samples (rank (total-1)//2 in expanded-sample order).  Merging first
+    # makes the result independent of how the batch is cut into shards, of
+    # bin/row arrival order and of legal identical retransmissions.
+    return middle(combined(shards))
 
 
 def characterize(shards):
